@@ -111,7 +111,7 @@ function describeError(status, json, text) {
     401: 'токен не принят (401) — проверьте WB_TOKEN',
     403: 'доступ запрещён (403) — у токена нет категории «Маркетплейс»',
     404: 'склад или метод не найден (404) — проверьте WB_WAREHOUSE_ID',
-    409: 'конфликт (409) — часть баркодов не привязана к складу',
+    409: 'конфликт (409) — часть товаров не привязана к этому складу',
     429: 'лимит запросов (429)',
   }[status];
   return [human ?? `HTTP ${status}`, detail].filter(Boolean).join(': ');
@@ -161,9 +161,38 @@ export async function resolveWarehouseId() {
  * Отправка одной пачки остатков с повторами.
  * Повторяем ТОЛЬКО эту пачку — весь файл по кругу не гоняем.
  */
+/**
+ * Запрос с повторами. Политика одна для чтения и записи: повторяем только
+ * то, что имеет смысл повторять, на 429 ждём столько, сколько просит WB.
+ */
+async function requestWithRetry(method, url, body, meta) {
+  let last = null;
+  for (let attempt = 1; attempt <= config.maxAttempts; attempt++) {
+    const res = await request(method, url, body, { ...meta, attempt });
+    last = res;
+    if (res.ok || !res.retryable) return res;
+    if (attempt === config.maxAttempts) break;
+    const wait = res.status === 429 ? (retryAfterMs(res.headers) ?? backoffMs(attempt)) : backoffMs(attempt);
+    logEvent({ kind: 'retry', ...meta, attempt, waitMs: wait, reason: res.error });
+    await sleep(wait);
+  }
+  return last;
+}
+
+export async function readStocks(warehouseId, chrtIds) {
+  // Чтение остатков — для сверки: убедиться, что WB принял именно те числа.
+  return requestWithRetry(
+    'POST',
+    `${config.marketplaceApi}/api/v3/stocks/${warehouseId}`,
+    { chrtIds },
+    { op: 'stocks-read', count: chrtIds.length },
+  );
+}
+
 export async function putStockBatch(warehouseId, batch, index) {
   const url = `${config.marketplaceApi}/api/v3/stocks/${warehouseId}`;
-  const body = { stocks: batch.map(({ sku, amount }) => ({ sku, amount })) };
+  // Метод принимает chrtId (идентификатор размера карточки), а не баркод.
+  const body = { stocks: batch.map(({ chrtId, amount }) => ({ chrtId, amount })) };
   const attempts = [];
 
   for (let attempt = 1; attempt <= config.maxAttempts; attempt++) {

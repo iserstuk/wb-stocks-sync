@@ -2,6 +2,7 @@ import { config, assertConfig } from './config.js';
 import { runOnce } from './run.js';
 import { startServer } from './server.js';
 import { loadState, state } from './state.js';
+import { loadCatalogCache } from './catalog.js';
 import { logConsole } from './logger.js';
 
 /**
@@ -24,6 +25,7 @@ async function main() {
   }
 
   loadState();
+  loadCatalogCache();
 
   if (config.mode === 'once') {
     logConsole('Режим once: один проход и выход.');

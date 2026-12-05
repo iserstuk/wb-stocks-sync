@@ -29,6 +29,16 @@ function fmtAge(sec) {
   return `${h} ч ${Math.floor((sec % 3600) / 60)} мин назад`;
 }
 
+// Длинные списки подрезаем: 130 одинаковых строк хоронят разделы ниже,
+// а человеку с них нечего взять. Полный список всегда есть в /api/status.
+const ROW_LIMIT = 25;
+
+function limited(total) {
+  if (total <= ROW_LIMIT) return '';
+  return `<p class="hint">Показано ${ROW_LIMIT} из ${total}. Полный список — в
+     <a href="/api/status">/api/status</a>.</p>`;
+}
+
 const BADGE = {
   ok: ['Всё прошло', '#0f7b3f', '#e7f6ec'],
   partial: ['Прошло не всё', '#9a6700', '#fff8e1'],
@@ -39,7 +49,9 @@ function render() {
   const run = state.lastRun;
   const [label, color, bg] = BADGE[run?.status ?? 'alert'] ?? BADGE.alert;
 
-  const rejectedRows = (run?.rejected ?? [])
+  const rejected = run?.rejected ?? [];
+  const rejectedRows = rejected
+    .slice(0, ROW_LIMIT)
     .map(
       (r) => `<tr>
         <td class="num">${esc(r.line)}</td>
@@ -57,7 +69,26 @@ function render() {
         <td class="num">${esc(f.size)}</td>
         <td class="num">${esc(f.attempts)}</td>
         <td>${esc(f.error)}</td>
-        <td><code>${esc(f.firstSku)} … ${esc(f.lastSku)}</code></td>
+        <td><code>${esc(f.firstBarcode)} … ${esc(f.lastBarcode)}</code></td>
+      </tr>`,
+    )
+    .join('');
+
+  const missing = run?.notInCatalog ?? [];
+  const missingRows = missing
+    .slice(0, ROW_LIMIT)
+    .map((m) => `<tr><td><code>${esc(m.barcode)}</code></td><td class="num">${esc(m.amount)}</td></tr>`)
+    .join('');
+
+  const collisions = run?.collisions ?? [];
+  const collisionRows = collisions
+    .slice(0, ROW_LIMIT)
+    .map(
+      (c) => `<tr>
+        <td class="num">${esc(c.chrtId)}</td>
+        <td><code>${esc((c.barcodes ?? []).join(', '))}</code></td>
+        <td class="num">${esc((c.amounts ?? []).join(' / '))}</td>
+        <td class="num">${c.sent === null ? 'не отправлено' : esc(c.sent)}</td>
       </tr>`,
     )
     .join('');
@@ -123,6 +154,8 @@ function render() {
     <div class="card"><div class="k">Последний проход</div><div class="v">${esc(fmtTime(run?.finishedAt))}</div></div>
     <div class="card"><div class="k">Обновлено товаров</div><div class="v">${esc(run?.sent ?? 0)}</div></div>
     <div class="card"><div class="k">Битых строк</div><div class="v">${esc((run?.rejected ?? []).length)}</div></div>
+    <div class="card"><div class="k">Нет в карточках WB</div><div class="v">${esc((run?.notInCatalog ?? []).length)}</div></div>
+    <div class="card"><div class="k">Спорных размеров</div><div class="v">${esc((run?.collisions ?? []).length)}</div></div>
     <div class="card"><div class="k">Не прошло пачек</div><div class="v">${esc((run?.failedBatches ?? []).length)}</div></div>
     <div class="card"><div class="k">Файл выгрузки</div><div class="v">${esc(fmtAge(run?.fileAgeSec))}</div></div>
     <div class="card"><div class="k">Проходов с запуска</div><div class="v">${esc(state.runs)}</div></div>
@@ -147,12 +180,38 @@ function render() {
   </section>
 
   <section>
+    <h2>Баркоды, которых нет в карточках WB</h2>
+    <p class="hint">Метод остатков WB принимает не баркод, а chrtId — идентификатор размера карточки.
+       Справочник собирается из каталога карточек. Эти баркоды есть в выгрузке склада,
+       но ни одной карточке WB не принадлежат: товар на WB не продаётся либо карточка не создана.</p>
+    ${
+      missingRows
+        ? `<table><thead><tr><th>Баркод</th><th>Остаток в файле</th></tr></thead><tbody>${missingRows}</tbody></table>${limited(missing.length)}`
+        : '<p class="empty">Пусто — все баркоды из файла нашлись в карточках.</p>'
+    }
+  </section>
+
+  <section>
+    <h2>Один размер WB — несколько баркодов</h2>
+    <p class="hint">WB хранит остаток на размер карточки (chrtId), а склад выгружает каждый баркод
+       отдельной строкой. Если на один размер приходится два баркода, строки борются за одно число:
+       отправить последнюю — значит молча соврать. Настройка <code>CHRTID_COLLISION</code>:
+       <code>stop</code> — не отправлять и показать здесь, <code>sum</code> — сложить.
+       Сейчас: <code>${esc(config.chrtIdCollision)}</code>.</p>
+    ${
+      collisionRows
+        ? `<table><thead><tr><th>chrtId</th><th>Баркоды</th><th>Остатки в файле</th><th>Отправлено на WB</th></tr></thead><tbody>${collisionRows}</tbody></table>${limited(collisions.length)}`
+        : '<p class="empty">Пусто — у каждого размера один баркод.</p>'
+    }
+  </section>
+
+  <section>
     <h2>Битые строки выгрузки (на WB не отправлены)</h2>
     <p class="hint">Минус, дробь, текст, пусто или один баркод с разными остатками.
        Сервис не угадывает число, а показывает строку: править надо в складской программе.</p>
     ${
       rejectedRows
-        ? `<table><thead><tr><th>Строка</th><th>Баркод</th><th>Почему отложено</th><th>Как в файле</th></tr></thead><tbody>${rejectedRows}</tbody></table>`
+        ? `<table><thead><tr><th>Строка</th><th>Баркод</th><th>Почему отложено</th><th>Как в файле</th></tr></thead><tbody>${rejectedRows}</tbody></table>${limited(rejected.length)}`
         : '<p class="empty">Пусто — выгрузка чистая.</p>'
     }
   </section>
@@ -167,6 +226,8 @@ function render() {
 
   <footer>
     Сервис запущен ${esc(fmtTime(state.startedAt))}. Последний безошибочный проход: ${esc(fmtTime(state.lastSuccessAt))}.
+    Справочник баркодов: ${esc(run?.catalog?.barcodes ?? '—')} баркодов из ${esc(run?.catalog?.cards ?? '—')} карточек,
+    собран ${esc(fmtTime(run?.catalog?.fetchedAt))}.<br>
     Машинный вид: <a href="/api/status">/api/status</a>. Лог запросов — папка <code>logs/</code>, токен в логе маскирован.
   </footer>
 </div>
@@ -188,6 +249,20 @@ export function startServer() {
     }
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Нет такой страницы');
+  });
+
+  // Занятый порт — обычная ситуация (сервис уже запущен в другом окне).
+  // Показываем причину одной строкой, а не стеком вызовов.
+  server.on('error', (error) => {
+    if (error.code === 'EADDRINUSE') {
+      logConsole(
+        `Порт ${config.port} занят — похоже, сервис уже запущен. ` +
+          'Закройте тот запуск или задайте другой порт настройкой PORT.',
+      );
+      process.exit(1);
+    }
+    logConsole(`Страница статуса не поднялась: ${error.message}`);
+    process.exit(1);
   });
 
   server.listen(config.port, () => {

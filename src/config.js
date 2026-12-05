@@ -56,6 +56,12 @@ export const config = {
   batchSize: Math.min(num('BATCH_SIZE', 1000), 1000), // жёсткий предел метода WB
   batchDelayMs: num('BATCH_DELAY_MS', 400),
   maxAttempts: num('MAX_ATTEMPTS', 5),
+  // Через сколько пересобирать справочник «баркод -> chrtId» из карточек WB
+  catalogTtlSec: num('CATALOG_TTL_SEC', 900),
+  // Что делать, если на один размер карточки WB в выгрузке приходится
+  // несколько баркодов: stop — не отправлять и показать человеку,
+  // sum — сложить остатки. По умолчанию не угадываем.
+  chrtIdCollision: get('CHRTID_COLLISION', 'stop'),
   port: num('PORT', 3000),
   // Флаг командной строки важнее настройки: один проход запускается
   // одинаково и в PowerShell, и в bash, без cross-env.

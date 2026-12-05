@@ -14,6 +14,7 @@ export function parseStockFile(text) {
   const items = [];      // что отправляем на WB
   const rejected = [];   // битые строки для страницы статуса
   const notes = [];      // безобидные замечания (дубли с одинаковым числом)
+  let dataRows = 0;      // строк с данными в файле, до схлопывания дублей
 
   const clean = String(text ?? '').replace(/^﻿/, '');
   const lines = clean.split(/\r?\n/);
@@ -38,6 +39,8 @@ export function parseStockFile(text) {
     ) {
       continue;
     }
+
+    dataRows += 1;
 
     if (fields.length !== 2) {
       rejected.push({ line: lineNo, raw, barcode: null, reason: 'ожидалось два поля через «;»' });
@@ -98,7 +101,8 @@ export function parseStockFile(text) {
     items,
     rejected,
     notes,
-    totalRows: items.length + rejected.length,
+    // Именно строк в файле: схлопнутые дубли тут не теряются.
+    dataRows,
   };
 }
 
