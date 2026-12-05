@@ -111,3 +111,34 @@ test('по умолчанию остатки баркодов одного ра�
   assert.equal(r.collisions.length, 1, 'сумма всё равно показывается человеку');
   assert.equal(r.collisions[0].sent, 258);
 });
+
+test('баркоды каталога, которых нет в файле, не трогаются совсем', async () => {
+  // Решение владельца: «Те, которых нет в файле, не трогай».
+  // Отправка строится только из строк выгрузки, каталог — словарь для
+  // перевода. Товар, которого нет в файле, не получает ни нуля, ни единицы:
+  // на WB по нему остаётся то, что было.
+  setCatalogForTests([
+    ['2020211248181', 786567909],
+    ['2007935547516', 591290657], // в файле нет
+    ['2038060471599', 774799551], // в файле нет
+  ]);
+
+  const r = await mapToChrtIds([{ sku: '2020211248181', amount: 13 }]);
+
+  assert.equal(r.mapped.length, 1, 'уходит ровно один товар — тот, что в файле');
+  assert.equal(r.mapped[0].chrtId, 786567909);
+  const touched = r.mapped.map((m) => m.chrtId);
+  assert.ok(!touched.includes(591290657), 'чужой chrtId не попал в отправку');
+  assert.ok(!touched.includes(774799551), 'чужой chrtId не попал в отправку');
+  assert.equal(r.notInCatalog.length, 0);
+  assert.equal(r.collisions.length, 0);
+});
+
+test('пустая выгрузка не обнуляет ничего в каталоге', async () => {
+  setCatalogForTests([
+    ['2020211248181', 786567909],
+    ['2007935547516', 591290657],
+  ]);
+  const r = await mapToChrtIds([]);
+  assert.deepEqual(r.mapped, [], 'ни одного запроса на запись не получится');
+});
