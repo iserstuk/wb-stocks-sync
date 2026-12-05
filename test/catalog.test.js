@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mapToChrtIds, setCatalogForTests } from '../src/catalog.js';
 
+// По умолчанию CHRTID_COLLISION=sum — решение владельца магазина:
+// два баркода на одном размере это один товар, лежащий на складе вместе.
+
 /**
  * Учебный API принимает не баркод, а chrtId. Справочник собирается из
  * каталога карточек; баркод, которого в каталоге нет, отправить невозможно,
@@ -82,9 +85,17 @@ test('один баркод на несколько размеров не тер
   );
 });
 
-test('два баркода на один размер WB не отправляются молча (режим stop)', async () => {
-  // Один chrtId, два баркода, разные остатки: WB хранит число на размер,
-  // так что последняя строка переписала бы первую.
+test('если в файле только один из двух баркодов размера — спора нет', async () => {
+  setCatalogForTests([
+    ['2054457466597', 186292895],
+    ['2079390698140', 186292895],
+  ]);
+  const r = await mapToChrtIds([{ sku: '2054457466597', amount: 74 }]);
+  assert.deepEqual(r.mapped, [{ chrtId: 186292895, amount: 74, barcode: '2054457466597' }]);
+  assert.equal(r.collisions.length, 0);
+});
+
+test('по умолчанию остатки баркодов одного размера складываются', async () => {
   setCatalogForTests([
     ['2054457466597', 186292895],
     ['2079390698140', 186292895],
@@ -94,20 +105,9 @@ test('два баркода на один размер WB не отправля�
     { sku: '2079390698140', amount: 184 },
   ]);
 
-  assert.equal(r.mapped.length, 0, 'ни 74, ни 184 — сервис не угадывает');
-  assert.equal(r.collisions.length, 1);
-  assert.equal(r.collisions[0].chrtId, 186292895);
-  assert.equal(r.collisions[0].sent, null);
-  assert.deepEqual(r.collisions[0].amounts, [74, 184]);
-  assert.match(r.collisions[0].reason, /решает человек/);
-});
-
-test('если в файле только один из двух баркодов размера — спора нет', async () => {
-  setCatalogForTests([
-    ['2054457466597', 186292895],
-    ['2079390698140', 186292895],
-  ]);
-  const r = await mapToChrtIds([{ sku: '2054457466597', amount: 74 }]);
-  assert.deepEqual(r.mapped, [{ chrtId: 186292895, amount: 74, barcode: '2054457466597' }]);
-  assert.equal(r.collisions.length, 0);
+  assert.equal(r.mapped.length, 1);
+  assert.equal(r.mapped[0].chrtId, 186292895);
+  assert.equal(r.mapped[0].amount, 258, '74 + 184');
+  assert.equal(r.collisions.length, 1, 'сумма всё равно показывается человеку');
+  assert.equal(r.collisions[0].sent, 258);
 });

@@ -11,7 +11,8 @@
     "start": "node src/index.js",
     "once": "node src/index.js --once",
     "test": "node --test test/*.test.js",
-    "verify": "node tools/verify.js"
+    "verify": "node tools/verify.js",
+    "audit": "node tools/catalog-audit.js"
   },
   "dependencies": {}
 }
