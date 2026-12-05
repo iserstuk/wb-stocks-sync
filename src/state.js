@@ -26,7 +26,9 @@ export function loadState() {
     state.lastRun = saved.lastRun ?? null;
     state.lastSuccessAt = saved.lastSuccessAt ?? null;
     state.alert = saved.alert ?? null;
-    state.warehouseId = saved.warehouseId ?? null;
+    // warehouseId намеренно НЕ восстанавливаем. Иначе склад, выбранный
+    // однажды через переменную окружения, молча использовался бы и после,
+    // когда в .env уже пусто. Склад определяется при каждом запуске заново.
   } catch {
     /* битый файл состояния не должен мешать запуску */
   }
