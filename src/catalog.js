@@ -180,21 +180,25 @@ export async function mapToChrtIds(items) {
       catalog.knownMissing.add(item.sku);
       notInCatalog.push({
         barcode: item.sku,
+        warehouse: item.warehouse ?? null,
         amount: item.amount,
         reason: 'баркода нет ни в одной карточке WB — товар на WB не продаётся или карточка не создана',
       });
       continue;
     }
-    if (!groups.has(chrtId)) groups.set(chrtId, []);
-    groups.get(chrtId).push(item);
+    // Остаток хранится на пару «склад + размер», поэтому и спор за число
+    // возможен только внутри одного склада.
+    const key = `${item.warehouse ?? ''}|${chrtId}`;
+    if (!groups.has(key)) groups.set(key, { chrtId, warehouse: item.warehouse ?? null, rows: [] });
+    groups.get(key).rows.push(item);
   }
 
   const mapped = [];
   const collisions = [];
 
-  for (const [chrtId, rows] of groups) {
+  for (const { chrtId, warehouse, rows } of groups.values()) {
     if (rows.length === 1) {
-      mapped.push({ chrtId, amount: rows[0].amount, barcode: rows[0].sku });
+      mapped.push({ chrtId, amount: rows[0].amount, barcode: rows[0].sku, warehouse });
       continue;
     }
 
@@ -205,9 +209,10 @@ export async function mapToChrtIds(items) {
     const detail = rows.map((r) => `${r.sku}: ${r.amount}`).join(', ');
 
     if (config.chrtIdCollision === 'sum') {
-      mapped.push({ chrtId, amount: total, barcode: rows.map((r) => r.sku).join('+') });
+      mapped.push({ chrtId, amount: total, barcode: rows.map((r) => r.sku).join('+'), warehouse });
       collisions.push({
         chrtId,
+        warehouse,
         barcodes: rows.map((r) => r.sku),
         amounts: rows.map((r) => r.amount),
         sent: total,
@@ -218,6 +223,7 @@ export async function mapToChrtIds(items) {
 
     collisions.push({
       chrtId,
+      warehouse,
       barcodes: rows.map((r) => r.sku),
       amounts: rows.map((r) => r.amount),
       sent: null,

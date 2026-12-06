@@ -131,6 +131,60 @@ export async function getWarehouses() {
  * единственный — подставляем сам. Если складов несколько — не угадываем,
  * а останавливаемся и просим человека указать ID.
  */
+/**
+ * Карта «название склада» -> id. Выгрузка называет склады словами
+ * («Основной», «Химки»), а WB принимает числовой id. Сопоставляем по
+ * названию из кабинета: так при добавлении третьего склада ничего в коде
+ * менять не придётся.
+ */
+/**
+ * Варианты написания названия склада, по которым его можно узнать.
+ * Границу слова \b здесь использовать нельзя: в JavaScript она построена на
+ * латинском \w и с кириллицей не срабатывает.
+ */
+function aliasesOf(name) {
+  const out = new Set();
+  const add = (v) => {
+    const t = String(v).replace(/\s+/g, ' ').trim();
+    if (t) {
+      out.add(t);
+      out.add(t.toLowerCase());
+    }
+  };
+  add(name);
+  add(name.replace(/^\s*склад\s+/i, ''));   // «Склад Химки» -> «Химки»
+  add(name.replace(/\s+склад\s*$/i, ''));   // «Основной склад» -> «Основной»
+  return out;
+}
+
+export async function getWarehouseMap() {
+  const res = await getWarehouses();
+  if (!res.ok) return { ok: false, error: `не удалось получить список складов: ${res.error}` };
+  const list = Array.isArray(res.json) ? res.json : [];
+  if (list.length === 0) return { ok: false, error: 'у продавца нет складов FBS' };
+
+  // В кабинете склады зовутся «Основной склад» и «Склад Химки», а выгрузка
+  // пишет «Основной» и «Химки». Сопоставляем по сути названия: без слова
+  // «склад», без регистра и лишних пробелов.
+  const byName = new Map();
+  const conflicts = new Set();
+
+  for (const w of list) {
+    const full = String(w.name).trim();
+    for (const alias of aliasesOf(full)) {
+      if (byName.has(alias) && byName.get(alias) !== String(w.id)) {
+        // Два склада сводятся к одному названию — не угадываем, какой нужен.
+        conflicts.add(alias);
+        continue;
+      }
+      byName.set(alias, String(w.id));
+    }
+  }
+  for (const alias of conflicts) byName.delete(alias);
+
+  return { ok: true, byName, list };
+}
+
 export async function resolveWarehouseId() {
   if (config.warehouseId) {
     return { ok: true, warehouseId: String(config.warehouseId), source: 'из .env' };
@@ -165,7 +219,7 @@ export async function resolveWarehouseId() {
  * Запрос с повторами. Политика одна для чтения и записи: повторяем только
  * то, что имеет смысл повторять, на 429 ждём столько, сколько просит WB.
  */
-async function requestWithRetry(method, url, body, meta) {
+export async function requestWithRetry(method, url, body, meta) {
   let last = null;
   for (let attempt = 1; attempt <= config.maxAttempts; attempt++) {
     const res = await request(method, url, body, { ...meta, attempt });

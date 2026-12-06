@@ -50,7 +50,11 @@ export const config = {
   contentApi: get('WB_CONTENT_API', 'https://content-api.essentq.ru').replace(/\/+$/, ''),
   commonApi: get('WB_COMMON_API', 'https://common-api.essentq.ru').replace(/\/+$/, ''),
   warehouseId: get('WB_WAREHOUSE_ID', ''),
+  // Для старого формата выгрузки без колонки «склад»: куда писать всё.
+  defaultWarehouseName: get('DEFAULT_WAREHOUSE_NAME', 'Основной'),
   stockFile: path.resolve(root, get('STOCK_FILE', './stocks.csv')),
+  // Коды маркировки «Честного знака»: по одному в строке.
+  sgtinFile: path.resolve(root, get('SGTIN_FILE', './коды_маркировки.txt')),
   pollIntervalSec: num('POLL_INTERVAL_SEC', 60),
   staleAfterSec: num('STALE_AFTER_SEC', 3600),
   batchSize: Math.min(num('BATCH_SIZE', 1000), 1000), // жёсткий предел метода WB

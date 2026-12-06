@@ -93,6 +93,20 @@ function render() {
     )
     .join('');
 
+  const o = run?.orders ?? null;
+  const orderProblemRows = (o?.problems ?? [])
+    .map(
+      (p) => `<tr><td class="num">${esc(p.orderId)}</td><td>${esc(p.article)}</td>
+        <td>${esc(p.supplierStatus ?? '—')}</td><td>${esc(p.reason)}</td></tr>`,
+    )
+    .join('');
+  const orderMarkedRows = (o?.marked ?? [])
+    .map(
+      (m) => `<tr><td class="num">${esc(m.orderId)}</td><td>${esc(m.article)}</td>
+        <td>${esc(m.status)}</td><td><code>${esc(m.code ?? '—')}</code></td></tr>`,
+    )
+    .join('');
+
   const noteRows = (run?.notes ?? [])
     .map(
       (n) => `<tr>
@@ -146,7 +160,9 @@ function render() {
 <div class="wrap">
   <h1>Остатки Wildberries — статус</h1>
   <p class="sub">Страница обновляется сама каждые 15 секунд. Режим: ${esc(config.mode)} ·
-     опрос файла раз в ${esc(config.pollIntervalSec)} с · склад ${esc(state.warehouseId ?? 'не определён')}</p>
+     опрос файла раз в ${esc(config.pollIntervalSec)} с · склады ${esc(
+       Object.entries(run?.warehouses ?? {}).map(([n, c]) => `${n}: ${c}`).join(', ') || 'не определены',
+     )}</p>
 
   <div class="badge">${esc(label)}</div>
 
@@ -159,6 +175,8 @@ function render() {
     <div class="card"><div class="k">Не прошло пачек</div><div class="v">${esc((run?.failedBatches ?? []).length)}</div></div>
     <div class="card"><div class="k">Файл выгрузки</div><div class="v">${esc(fmtAge(run?.fileAgeSec))}</div></div>
     <div class="card"><div class="k">Проходов с запуска</div><div class="v">${esc(state.runs)}</div></div>
+    <div class="card"><div class="k">Заданий с маркировкой</div><div class="v">${esc(run?.orders?.needSgtin ?? '—')}</div></div>
+    <div class="card"><div class="k">Кодов свободно</div><div class="v">${esc(run?.orders?.codes?.['свободно'] ?? '—')}</div></div>
   </div>
 
   ${
@@ -166,6 +184,31 @@ function render() {
       ? `<div class="alert"><b>Нужен человек.</b> ${esc(state.alert)}</div>`
       : ''
   }
+
+  <section>
+    <h2>Задания и маркировка «Честного знака»</h2>
+    <p class="hint">Маркированный товар нельзя отгрузить без кода. Один код — одно задание,
+       повторно код не используется, списывается только после подтверждения от WB.
+       ${
+         o && o.ok
+           ? `Заданий ${esc(o.total)}, с маркировкой ${esc(o.needSgtin)}. ` +
+             `Кодов: всего ${esc(o.codes['всего'])}, использовано ${esc(o.codes['использовано'])}, ` +
+             `свободно ${esc(o.codes['свободно'])}.`
+           : o
+             ? `<b>Задания не обработаны:</b> ${esc(o.error)}`
+             : 'Данных по заданиям пока нет.'
+       }</p>
+    ${
+      orderMarkedRows
+        ? `<table><thead><tr><th>Задание</th><th>Артикул</th><th>Что сделано</th><th>Код</th></tr></thead><tbody>${orderMarkedRows}</tbody></table>`
+        : ''
+    }
+    ${
+      orderProblemRows
+        ? `<table><thead><tr><th>Задание</th><th>Артикул</th><th>Статус</th><th>Почему без кода</th></tr></thead><tbody>${orderProblemRows}</tbody></table>`
+        : '<p class="empty">Заданий без кода нет.</p>'
+    }
+  </section>
 
   <section>
     <h2>Что не прошло на WB</h2>

@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import { config } from './config.js';
-import { parseStockFile, splitIntoBatches } from './parse.js';
-import { putStockBatch, resolveWarehouseId, sleep } from './wb.js';
+import { parseStockFile, splitIntoBatches, findWarehouse } from './parse.js';
+import { putStockBatch, getWarehouseMap, sleep } from './wb.js';
 import { mapToChrtIds } from './catalog.js';
 import { logConsole, logEvent } from './logger.js';
 import { state, saveState } from './state.js';
+import { processOrders } from './orders.js';
 
 /**
  * Один проход:
@@ -54,6 +55,7 @@ function stopRun(startedAt, message) {
     rejected: [],
     notInCatalog: [],
     collisions: [],
+    orders: null,
     notes: [],
     failedBatches: [],
   };
@@ -72,16 +74,23 @@ export async function runOnce() {
   const file = fileStatus();
   if (!file.ok) return stopRun(startedAt, file.reason);
 
-  // Склад определяем один раз за время жизни процесса.
-  if (!state.warehouseId) {
-    const wh = await resolveWarehouseId();
+  // Карту складов берём один раз за время жизни процесса.
+  if (!state.warehouses) {
+    const wh = await getWarehouseMap();
     if (!wh.ok) return stopRun(startedAt, wh.error);
-    state.warehouseId = wh.warehouseId;
-    logConsole(`Склад: ${wh.warehouseId} (${wh.source})`);
+    state.warehouses = Object.fromEntries(wh.byName);
+    logConsole(
+      `Склады: ${wh.list.map((w) => `${w.name} = ${w.id}`).join(', ')}`,
+    );
   }
+  const byName = new Map(Object.entries(state.warehouses));
 
   const text = fs.readFileSync(config.stockFile, 'utf8');
-  const { items, rejected, notes, dataRows } = parseStockFile(text);
+  const { items, rejected, notes, dataRows, columns } = parseStockFile(text, {
+    knownWarehouses: byName,
+    // Старый формат без колонки «склад» — весь товар на складе из настройки.
+    defaultWarehouse: config.defaultWarehouseName,
+  });
 
   // Баркод -> chrtId. Без справочника отправлять нечего.
   const mapping = await mapToChrtIds(items);
@@ -95,33 +104,82 @@ export async function runOnce() {
       `файл обновлён ${formatAge(file.ageSec)} назад`,
   );
 
-  const batches = splitIntoBatches(mapped, config.batchSize);
-  const failedBatches = [];
-  let sent = 0;
+  // Остатки лежат на складах, поэтому и пачки формируем по складам:
+  // один запрос — один склад.
+  const perWarehouse = new Map();
+  for (const m of mapped) {
+    const name = m.warehouse ?? config.defaultWarehouseName;
+    if (!perWarehouse.has(name)) perWarehouse.set(name, []);
+    perWarehouse.get(name).push(m);
+  }
 
-  for (let i = 0; i < batches.length; i++) {
-    const result = await putStockBatch(state.warehouseId, batches[i], i + 1);
-    if (result.ok) {
-      sent += result.size;
-    } else {
-      failedBatches.push({
-        batch: result.index,
-        size: result.size,
-        error: result.error,
-        attempts: result.attempts.length,
-        // Чтобы человек понимал, какие товары не обновились.
-        firstBarcode: batches[i][0]?.barcode ?? null,
-        lastBarcode: batches[i][batches[i].length - 1]?.barcode ?? null,
-      });
+  const failedBatches = [];
+  const sentByWarehouse = {};
+  let sent = 0;
+  let batchNo = 0;
+  let totalBatches = 0;
+
+  for (const [name, list] of perWarehouse) {
+    const warehouseId = findWarehouse(byName, name);
+    if (!warehouseId) {
+      // Сюда не дойдём: разбор уже отбраковал неизвестные склады.
+      failedBatches.push({ batch: ++batchNo, size: list.length, attempts: 0,
+        error: `склад «${name}» не найден среди складов продавца`,
+        warehouse: name, firstBarcode: list[0]?.barcode ?? null,
+        lastBarcode: list[list.length - 1]?.barcode ?? null });
+      continue;
     }
-    // Ограничение скорости: пачки не льём вплотную.
-    if (i < batches.length - 1 && config.batchDelayMs > 0) {
-      await sleep(config.batchDelayMs);
+
+    const batches = splitIntoBatches(list, config.batchSize);
+    totalBatches += batches.length;
+    sentByWarehouse[name] = 0;
+
+    for (let i = 0; i < batches.length; i++) {
+      batchNo += 1;
+      const result = await putStockBatch(warehouseId, batches[i], batchNo);
+      if (result.ok) {
+        sent += result.size;
+        sentByWarehouse[name] += result.size;
+      } else {
+        failedBatches.push({
+          batch: result.index,
+          size: result.size,
+          error: result.error,
+          attempts: result.attempts.length,
+          warehouse: name,
+          // Чтобы человек понимал, какие товары не обновились.
+          firstBarcode: batches[i][0]?.barcode ?? null,
+          lastBarcode: batches[i][batches[i].length - 1]?.barcode ?? null,
+        });
+      }
+      // Ограничение скорости: пачки не льём вплотную.
+      if (config.batchDelayMs > 0) await sleep(config.batchDelayMs);
     }
+  }
+  const batches = { length: totalBatches };
+
+  // Задания. Делаем их в том же проходе: как только остатки появились на
+  // складе, по ним начинают приходить заказы, и маркированные из них нельзя
+  // отгрузить без кода «Честного знака».
+  let orders = null;
+  try {
+    orders = await processOrders();
+    if (!orders.ok) logConsole(`Задания не обработаны: ${orders.error}`);
+    else if (orders.needSgtin) {
+      logConsole(
+        `Задания: всего ${orders.total}, с маркировкой ${orders.needSgtin}, ` +
+          `кодов свободно ${orders.codes.свободно}` +
+          (orders.problems.length ? `, проблем ${orders.problems.length}` : ''),
+      );
+    }
+  } catch (error) {
+    orders = { ok: false, error: `сбой обработки заданий: ${error.message}` };
+    logConsole(orders.error);
   }
 
   const finishedAt = new Date();
-  const status = failedBatches.length === 0 ? 'ok' : 'partial';
+  const ordersBad = orders && (!orders.ok || orders.problems?.length);
+  const status = failedBatches.length === 0 && !ordersBad ? 'ok' : 'partial';
   const asides = [];
   if (rejected.length) asides.push(`${rejected.length} строк отложено`);
   if (notInCatalog.length) asides.push(`${notInCatalog.length} баркодов нет в карточках`);
@@ -137,10 +195,13 @@ export async function runOnce() {
     message:
       status === 'ok'
         ? `Обновлено ${sent} товаров${asides.length ? ', ' + asides.join(', ') : ''}`
-        : `Не прошло ${failedBatches.length} из ${batches.length} пачек — нужен человек`,
+        : failedBatches.length
+          ? `Не прошло ${failedBatches.length} из ${batches.length} пачек — нужен человек`
+          : `Остатки ушли, но по заданиям есть проблемы — нужен человек`,
     fileMtime: file.mtime,
     fileAgeSec: file.ageSec,
-    warehouseId: state.warehouseId,
+    warehouses: sentByWarehouse,
+    columns,
     rowsInFile: dataRows,
     batches: batches.length,
     batchSize: config.batchSize,
@@ -150,6 +211,7 @@ export async function runOnce() {
     collisions,
     notes,
     failedBatches,
+    orders,
     catalog: mapping.catalog,
   };
 

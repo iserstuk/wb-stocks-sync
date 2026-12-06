@@ -26,8 +26,8 @@ test('баркоды из каталога переводятся в chrtId с �
 
   assert.equal(r.ok, true);
   assert.deepEqual(r.mapped, [
-    { chrtId: 786567909, amount: 13, barcode: '2020211248181' },
-    { chrtId: 591290657, amount: 0, barcode: '2007935547516' },
+    { chrtId: 786567909, amount: 13, barcode: '2020211248181', warehouse: null },
+    { chrtId: 591290657, amount: 0, barcode: '2007935547516', warehouse: null },
   ]);
   assert.equal(r.notInCatalog.length, 0);
 });
@@ -91,7 +91,9 @@ test('если в файле только один из двух баркодо�
     ['2079390698140', 186292895],
   ]);
   const r = await mapToChrtIds([{ sku: '2054457466597', amount: 74 }]);
-  assert.deepEqual(r.mapped, [{ chrtId: 186292895, amount: 74, barcode: '2054457466597' }]);
+  assert.deepEqual(r.mapped, [
+    { chrtId: 186292895, amount: 74, barcode: '2054457466597', warehouse: null },
+  ]);
   assert.equal(r.collisions.length, 0);
 });
 
