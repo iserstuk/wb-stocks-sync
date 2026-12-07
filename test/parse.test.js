@@ -171,8 +171,11 @@ test('пустое название склада — строка отклады
   assert.match(r.rejected[0].reason, /склад не указан/);
 });
 
-test('настоящая выгрузка: два склада, 3639 строк, мусор отбракован', () => {
-  const text = fs.readFileSync(path.join(root, 'stocks.csv'), 'utf8');
+// Выгрузка заказчика в репозиторий не выкладывается. Если её нет — тест
+// пропускается, остальные 34 работают на обезличенном stocks.example.csv.
+const realDump = path.join(root, 'stocks.csv');
+test('настоящая выгрузка: два склада, 3639 строк, мусор отбракован', { skip: !fs.existsSync(realDump) && 'stocks.csv нет в репозитории' }, () => {
+  const text = fs.readFileSync(realDump, 'utf8');
   const r = parseStockFile(text, { knownWarehouses: KNOWN });
 
   assert.equal(r.columns, 3, 'новый формат с колонкой «склад»');
